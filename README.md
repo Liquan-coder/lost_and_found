@@ -33,7 +33,7 @@ LINE 官方帳號 ──webhook──▶ Google Apps Script ──▶ Gemini API
 | `src/gemini.gs` | 呼叫 Gemini API（目前使用） |
 | `src/claude.gs` | 呼叫 Claude API（備用：`AI_PROVIDER` 改成 `'claude'`、填 `CLAUDE_KEY` 就能換回） |
 | `src/admin.gs` | 後台監測網站 API（`doGet`、密碼登入驗證、配對率／領回率統計、狀態管理） |
-| `src/admin.html` | 後台監測網站前端頁面（跟 LINE Webhook 共用同一個網頁應用程式網址） |
+| `src/admin_ui.html` | 後台監測網站前端頁面（跟 LINE Webhook 共用同一個網頁應用程式網址） |
 | `appsscript.json` | Apps Script 專案設定（時區、執行環境） |
 
 Apps Script 的所有 `.gs` 檔共用同一個全域空間，所以檔案之間不需要 import。

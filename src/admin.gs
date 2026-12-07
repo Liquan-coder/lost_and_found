@@ -6,9 +6,9 @@
 function doGet() {
   let out;
   try {
-    out = HtmlService.createHtmlOutputFromFile('src/admin');   // clasp push 的檔名
+    out = HtmlService.createHtmlOutputFromFile('src/admin_ui');   // clasp push 的檔名
   } catch (err) {
-    out = HtmlService.createHtmlOutputFromFile('admin');       // 手動貼上 Apps Script 的檔名
+    out = HtmlService.createHtmlOutputFromFile('admin_ui');       // 手動貼上 Apps Script 的檔名
   }
   return out
     .setTitle('AI 校園失物招領雷達｜後台管理監測')
