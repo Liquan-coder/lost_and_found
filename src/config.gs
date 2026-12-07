@@ -13,11 +13,21 @@ function askAI(content) {
 // 暫存「拍了照、還沒填地點」的資料
 const CACHE = CacheService.getScriptCache();
 const PENDING_SECONDS = 30 * 60;   // 30 分鐘沒填地點就作廢
+const PHOTO_LIMIT_PER_HOUR = 10;   // 每人每小時最多傳幾張照片（防洗版、省 AI 額度）
 
 const SHEET_NAME = '失物清單';
 const STATUS_OPEN = '待認領';
 const RECENT_COUNT = 10;           // 「最近失物」顯示幾件（LINE 輪播最多 12 張）
 const SEARCH_TOP_N = 3;            // 查詢最多回傳幾件
+const QUERY_MEMORY_SECONDS = 10 * 60;   // 記住上一次查詢多久，這段時間內的補充會合併
+
+// 校園地點別稱：查詢時交給 AI 參考。想到新的就加一行「簡稱 = 正式名稱」
+const CAMPUS_ALIASES =
+`圖資、圖資大樓 = 圖書資訊大樓
+綜合、綜合大樓：同一棟樓共 4 層，1～2 樓是教室，3～4 樓是宿舍（叫「綜宿」或「綜合宿舍」）
+綜合 + 數字（例如 綜合107）= 綜合大樓的房間，第一個數字是樓層：1xx、2xx 是教室，3xx、4xx 是宿舍
+洪四川 = 籃球場
+學一、學二、學三……= 學生第一、第二、第三……宿舍（數字對應宿舍編號）`;
 
 const CLAUDE_MODEL = 'claude-opus-5-5';
 const GEMINI_MODEL = 'gemini-flash-latest';   // 別名：Google 換新版前會 email 通知
@@ -27,4 +37,5 @@ const PHOTO_PROMPT =
 {"category": "類別，例如 水壺、雨傘、耳機、錢包、證件、其他",
  "tags": ["顏色", "材質", "明顯特徵"，最多 5 個],
  "desc": "一句話公告，20 字以內，例如：藍色金屬保溫瓶，約 500ml",
- "isId": 照片是證件、信用卡，或看得到姓名、學號時為 true，否則 false}`;
+ "isId": 照片是證件、信用卡，或看得到姓名、學號時為 true，否則 false,
+ "isItem": 照片主體是一件可能被遺失的物品時為 true；自拍、人物、風景、截圖、梗圖、不雅或跟失物無關的照片為 false}`;

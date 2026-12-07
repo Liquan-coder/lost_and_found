@@ -9,8 +9,11 @@ function setup() {
       : ss.insertSheet(SHEET_NAME);
   }
   if (sheet.getLastRow() === 0) {
-    sheet.appendRow(['編號', '日期', '類別', '標籤', '公告', '撿到地點', '保管處', '照片', '狀態']);
+    sheet.appendRow(['編號', '日期', '類別', '標籤', '公告', '撿到地點', '保管處', '照片', '狀態', '登記者']);
     sheet.setFrozenRows(1);
+  }
+  if (sheet.getRange(1, 10).getValue() === '') {
+    sheet.getRange(1, 10).setValue('登記者');   // 舊試算表補上這一欄（管理端用來追查亂傳的人）
   }
 
   // 2. 照片資料夾（已經建過就不重建，避免重複執行時多出好幾個資料夾）
@@ -76,6 +79,7 @@ function route(userId, msg) {
 
   if (text === '取消') {
     CACHE.remove('pending_' + userId);
+    CACHE.remove('query_' + userId);                    // 連查詢記憶一起清掉
     return [textMsg('已取消')];
   }
   if (pending) {
@@ -84,7 +88,8 @@ function route(userId, msg) {
   if (text === '最近失物') return browseRecent();
   if (text === '我撿到東西') return [textMsg('請直接拍照傳給我')];
   if (text === '我在找東西') {
+    CACHE.remove('query_' + userId);                    // 按這顆 = 重新開始找，忘掉上一次查詢
     return [textMsg('請用一句話描述你掉的東西，例如：昨天在理學院掉了藍色水壺')];
   }
-  return searchLostItem(text);                          // 其他文字 = 查詢
+  return searchLostItem(userId, text);                  // 其他文字 = 查詢
 }
