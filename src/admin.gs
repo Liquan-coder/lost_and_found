@@ -15,6 +15,37 @@ function doGet() {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
+// 供 Cloudflare Pages 等外部靜態前端呼叫的 JSON API（使用 text/plain POST 避開 CORS preflight）
+function jsonOut(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function handleAdminApi(body) {
+  try {
+    switch (body.adminAction) {
+      case 'authStatus':
+        return jsonOut({ ok: true, data: adminAuthStatus() });
+      case 'login':
+        return jsonOut(adminLogin(body.password));
+      case 'logout':
+        return jsonOut(adminLogout(body.token));
+      case 'changePassword':
+        return jsonOut(adminChangePassword(body.token, body.currentPassword, body.newPassword));
+      case 'dashboard':
+        return jsonOut({ ok: true, data: adminGetDashboard(body.token) });
+      case 'updateStatus':
+        return jsonOut(adminUpdateItemStatus(body.token, body.id, body.status));
+      default:
+        return jsonOut({ ok: false, error: '未知的操作' });
+    }
+  } catch (err) {
+    const msg = String(err && err.message || err);
+    return jsonOut({ ok: false, error: msg, unauthorized: msg === 'UNAUTHORIZED' });
+  }
+}
+
 // ---------- 登入驗證與密碼管理 ----------
 
 function adminAuthStatus() {

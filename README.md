@@ -32,8 +32,9 @@ LINE 官方帳號 ──webhook──▶ Google Apps Script ──▶ Gemini API
 | `src/line.gs` | 回覆 LINE、照片卡片（Flex Message） |
 | `src/gemini.gs` | 呼叫 Gemini API（目前使用） |
 | `src/claude.gs` | 呼叫 Claude API（備用：`AI_PROVIDER` 改成 `'claude'`、填 `CLAUDE_KEY` 就能換回） |
-| `src/admin.gs` | 後台監測網站 API（`doGet`、密碼登入驗證、配對率／領回率統計、狀態管理） |
-| `src/admin_ui.html` | 後台監測網站前端頁面（跟 LINE Webhook 共用同一個網頁應用程式網址） |
+| `src/admin.gs` | 後台監測網站 API（`doGet`、JSON API、密碼登入驗證、配對率／領回率統計、狀態管理） |
+| `src/admin_ui.html` | 後台監測網站前端頁面（Apps Script 備用介面） |
+| `web/index.html` | 後台監測網站靜態頁面（部署到 Cloudflare Pages，無 Google 安全提醒頁） |
 | `appsscript.json` | Apps Script 專案設定（時區、執行環境） |
 
 Apps Script 的所有 `.gs` 檔共用同一個全域空間，所以檔案之間不需要 import。
@@ -57,7 +58,8 @@ Apps Script 的所有 `.gs` 檔共用同一個全域空間，所以檔案之間�
 - [ ] Apps Script → 專案設定 → 指令碼屬性：新增 `LINE_TOKEN`、`GEMINI_KEY`、`ADMIN_PASSWORD`（後台網站登入密碼；金鑰與密碼只放這裡，不要寫進程式或 README）
 - [ ] 在編輯器執行一次 `setup`（建立工作表＋標題列、照片資料夾，並授權；執行紀錄會提醒還沒填的金鑰）
 - [ ] 部署為網頁應用程式：執行身分「我」、存取權「所有人」
-- [ ] 把部署網址貼到 LINE Developers 的 Webhook URL，打開 Use webhook（用瀏覽器直接開同一個部署網址即可登入後台管理監測網站）
+- [ ] 把部署網址貼到 LINE Developers 的 Webhook URL，打開 Use webhook
+- [ ] （選用）Cloudflare Pages 部署後台：連結此 GitHub repo、Build command 留空、Build output directory 填 `web`
 - [ ] 建立圖文選單：三格文字按鈕 `我撿到東西`、`我在找東西`、`最近失物`
 
 **每次改程式都要：** 部署 → 管理部署作業 → 編輯 → 版本選「新版本」。

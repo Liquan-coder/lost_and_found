@@ -585,9 +585,6 @@
       <div id="setupWarn" class="alert alert-warn hidden">
         尚未設定後台密碼。請到 <strong>Apps Script → 專案設定 → 指令碼屬性</strong>，新增 <code>ADMIN_PASSWORD</code> 後重新整理本頁。
       </div>
-      <div id="envWarn" class="alert alert-warn hidden">
-        此頁面需要透過 <strong>Google Apps Script 網頁應用程式網址</strong> 開啟才能連線至試算表。
-      </div>
       <div id="loginErr" class="alert alert-err hidden"></div>
 
       <form id="loginForm">
@@ -882,33 +879,58 @@
       }
     }
 
-    function runGas(fnName, ...args) {
-      return new Promise((resolve, reject) => {
-        if (typeof google === 'undefined' || !google.script || !google.script.run) {
-          reject(new Error('NO_GAS_ENV'));
-          return;
-        }
-        google.script.run
-          .withSuccessHandler(resolve)
-          .withFailureHandler(reject)[fnName](...args);
+    const API_URL = 'https://script.google.com/macros/s/AKfycbzzfwfoDVlt9kNFqWQzwzschWb_IruL8gc08o7gZZDo-x6b6p20Jc92EfXuOt6fzF31Ig/exec';
+
+    async function runApi(fnName, ...args) {
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        return new Promise((resolve, reject) => {
+          google.script.run
+            .withSuccessHandler(resolve)
+            .withFailureHandler(reject)[fnName](...args);
+        });
+      }
+
+      let payload;
+      if (fnName === 'adminAuthStatus') {
+        payload = { adminAction: 'authStatus' };
+      } else if (fnName === 'adminLogin') {
+        payload = { adminAction: 'login', password: args[0] };
+      } else if (fnName === 'adminLogout') {
+        payload = { adminAction: 'logout', token: args[0] };
+      } else if (fnName === 'adminGetDashboard') {
+        payload = { adminAction: 'dashboard', token: args[0] };
+      } else if (fnName === 'adminUpdateItemStatus') {
+        payload = { adminAction: 'updateStatus', token: args[0], id: args[1], status: args[2] };
+      } else if (fnName === 'adminChangePassword') {
+        payload = { adminAction: 'changePassword', token: args[0], currentPassword: args[1], newPassword: args[2] };
+      } else {
+        throw new Error('Unknown API: ' + fnName);
+      }
+
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
       });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const json = await res.json();
+      if (json && json.unauthorized) throw new Error('UNAUTHORIZED');
+      if (fnName === 'adminAuthStatus' || fnName === 'adminGetDashboard') {
+        if (!json.ok) throw new Error(json.error || '請求失敗');
+        return json.data;
+      }
+      return json;
     }
 
     // ---------- 登入與初始化 ----------
     async function init() {
-      if (typeof google === 'undefined' || !google.script || !google.script.run) {
-        document.getElementById('envWarn').classList.remove('hidden');
-        document.getElementById('loginBtn').disabled = true;
-        return;
-      }
-
       if (authToken) {
         const ok = await loadDashboard(true);
         if (ok) return;
       }
 
       try {
-        const st = await runGas('adminAuthStatus');
+        const st = await runApi('adminAuthStatus');
         if (!st.configured) {
           document.getElementById('setupWarn').classList.remove('hidden');
         }
@@ -949,7 +971,7 @@
       btn.textContent = '驗證中…';
 
       try {
-        const res = await runGas('adminLogin', pw);
+        const res = await runApi('adminLogin', pw);
         if (!res.ok) {
           errEl.textContent = res.error || '登入失敗';
           errEl.classList.remove('hidden');
@@ -972,7 +994,7 @@
       writeStoredToken('');
       dashboard = null;
       showLogin();
-      try { await runGas('adminLogout', t); } catch (e) {}
+      try { await runApi('adminLogout', t); } catch (e) {}
       showToast('已登出');
     });
 
@@ -985,7 +1007,7 @@
       refreshBtn.textContent = '更新中…';
 
       try {
-        dashboard = await runGas('adminGetDashboard', authToken);
+        dashboard = await runApi('adminGetDashboard', authToken);
         document.getElementById('loginView').classList.add('hidden');
         document.getElementById('appView').classList.remove('hidden');
         renderAll();
@@ -1371,7 +1393,7 @@
         if (!confirm(`確定要將 ${id} 的狀態改為「${newStatus}」嗎？`)) return;
         statusBtn.disabled = true;
         try {
-          const res = await runGas('adminUpdateItemStatus', authToken, id, newStatus);
+          const res = await runApi('adminUpdateItemStatus', authToken, id, newStatus);
           if (!res.ok) {
             showToast(res.error || '更新失敗');
             return;
@@ -1423,7 +1445,7 @@
       btn.disabled = true;
       btn.textContent = '儲存中…';
       try {
-        const res = await runGas('adminChangePassword', authToken, oldPw, newPw);
+        const res = await runApi('adminChangePassword', authToken, oldPw, newPw);
         if (!res.ok) {
           errEl.textContent = res.error || '變更失敗';
           errEl.classList.remove('hidden');

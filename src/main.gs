@@ -56,9 +56,14 @@ function setup() {
   Logger.log('完成，資料夾 ID：' + folderId);
 }
 
-// LINE 每收到一則訊息或按鈕點擊，就會呼叫這裡
+// LINE 每收到一則訊息或按鈕點擊，或後台網站呼叫 API，就會呼叫這裡
 function doPost(e) {
-  const event = JSON.parse(e.postData.contents).events[0];
+  const body = JSON.parse(e.postData.contents);
+  if (body && body.adminAction) {
+    return handleAdminApi(body);   // Cloudflare Pages 等外部前端呼叫的後台 JSON API
+  }
+
+  const event = (body.events || [])[0];
   if (!event || (event.type !== 'message' && event.type !== 'postback')) return;   // 加好友、封鎖等事件先不處理
 
   // 需要讀寫試算表或呼叫 AI 的操作先顯示「正在輸入中…」動畫
