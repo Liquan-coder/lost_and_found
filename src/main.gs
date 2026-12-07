@@ -8,12 +8,26 @@ function setup() {
       ? ss.getSheets()[0].setName(SHEET_NAME)   // 新試算表的空白第一頁直接改名
       : ss.insertSheet(SHEET_NAME);
   }
+  const headers = ['編號', '日期', '類別', '標籤', '公告', '撿到地點', '保管處', '照片', '狀態', '登記者', '領回者', '領回時間'];
   if (sheet.getLastRow() === 0) {
-    sheet.appendRow(['編號', '日期', '類別', '標籤', '公告', '撿到地點', '保管處', '照片', '狀態', '登記者']);
+    sheet.appendRow(headers);
     sheet.setFrozenRows(1);
+  } else {
+    // 舊試算表補上後來新增的欄位標題（登記者、領回者、領回時間）
+    headers.forEach((name, idx) => {
+      if (sheet.getRange(1, idx + 1).getValue() === '') {
+        sheet.getRange(1, idx + 1).setValue(name);
+      }
+    });
   }
-  if (sheet.getRange(1, 10).getValue() === '') {
-    sheet.getRange(1, 10).setValue('登記者');   // 舊試算表補上這一欄（管理端用來追查亂傳的人）
+
+  // 1b. 工作表「查詢紀錄」＋標題列（供後台統計 AI 配對率與檢視查詢紀錄）
+  let logSheet = ss.getSheetByName(QUERY_LOG_SHEET);
+  if (!logSheet) logSheet = ss.insertSheet(QUERY_LOG_SHEET);
+  const logHeaders = ['時間', '查詢者', '原始輸入', 'AI 整理描述', '候選數', '命中編號', '是否命中'];
+  if (logSheet.getLastRow() === 0) {
+    logSheet.appendRow(logHeaders);
+    logSheet.setFrozenRows(1);
   }
 
   // 2. 照片資料夾（已經建過就不重建，避免重複執行時多出好幾個資料夾）
@@ -35,34 +49,51 @@ function setup() {
   }
   test.setTrashed(true);
 
-  // 4. 提醒還沒填的金鑰
-  ['LINE_TOKEN', AI_PROVIDER === 'claude' ? 'CLAUDE_KEY' : 'GEMINI_KEY'].forEach(k => {
+  // 4. 提醒還沒填的金鑰與後台密碼
+  ['LINE_TOKEN', AI_PROVIDER === 'claude' ? 'CLAUDE_KEY' : 'GEMINI_KEY', 'ADMIN_PASSWORD'].forEach(k => {
     if (!PROPS.getProperty(k)) Logger.log('⚠️ 還沒設定指令碼屬性：' + k);
   });
   Logger.log('完成，資料夾 ID：' + folderId);
 }
 
-// LINE 每收到一則訊息，就會呼叫這裡
+// LINE 每收到一則訊息或按鈕點擊，就會呼叫這裡
 function doPost(e) {
   const event = JSON.parse(e.postData.contents).events[0];
-  if (!event || event.type !== 'message') return;   // 加好友、封鎖等事件先不處理
+  if (!event || (event.type !== 'message' && event.type !== 'postback')) return;   // 加好友、封鎖等事件先不處理
 
   // 需要讀寫試算表或呼叫 AI 的操作先顯示「正在輸入中…」動畫
-  const msg = event.message;
-  const needsLoading = msg.type === 'image' ||
-    (msg.type === 'text' && !['我撿到東西', '我在找東西', '取消'].includes(msg.text.trim()));
+  const needsLoading = event.type === 'postback'
+    ? event.postback.data !== 'claim_cancel'
+    : (event.message.type === 'image' ||
+        (event.message.type === 'text' && !['我撿到東西', '我在找東西', '取消'].includes(event.message.text.trim())));
   if (event.source.type === 'user' && needsLoading) {
     showLoading(event.source.userId, 20);
   }
 
   let messages;
   try {
-    messages = route(event.source.userId, msg);
+    messages = event.type === 'postback'
+      ? routePostback(event.source.userId, event.postback.data)
+      : route(event.source.userId, event.message);
   } catch (err) {
     console.error(err);
     messages = [textMsg('系統暫時忙碌，請稍後再試一次')];
   }
   replyLine(event.replyToken, messages);
+}
+
+// 處理卡片按鈕與確認按鈕（postback）
+function routePostback(userId, data) {
+  if (data === 'claim_cancel') {
+    return [textMsg('已取消，這件失物會繼續保留在待認領清單中')];
+  }
+  if (data.startsWith('claim_ask:')) {
+    return askConfirmClaim(data.slice('claim_ask:'.length));
+  }
+  if (data.startsWith('claim_ok:')) {
+    return confirmClaim(userId, data.slice('claim_ok:'.length));
+  }
+  return [textMsg('這個操作已經過期，請重新查詢試試看')];
 }
 
 // 判斷這則訊息要交給哪個功能

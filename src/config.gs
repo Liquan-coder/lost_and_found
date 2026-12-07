@@ -16,8 +16,14 @@ const PENDING_SECONDS = 30 * 60;   // 30 分鐘沒填地點就作廢
 const PHOTO_LIMIT_PER_HOUR = 10;   // 每人每小時最多傳幾張照片（防洗版、省 AI 額度）
 
 const SHEET_NAME = '失物清單';
+const QUERY_LOG_SHEET = '查詢紀錄';
 const STATUS_OPEN = '待認領';
-const RECENT_COUNT = 10;           // 「最近失物」顯示幾件（LINE 輪播最多 12 張）
+const STATUS_CLAIMED = '已領回';
+const STATUS_REMOVED = '已下架';
+const OVERDUE_DAYS = 14;             // 超過幾天未認領視為逾期提醒
+const ADMIN_SESSION_SECONDS = 6 * 60 * 60;   // 後台登入有效時間（6 小時）
+const ADMIN_LOGIN_MAX_FAILS = 10;    // 15 分鐘內最多容許密碼錯誤次數
+const RECENT_COUNT = 10;             // 「最近失物」顯示幾件（LINE 輪播最多 12 張）
 const SEARCH_TOP_N = 3;            // 查詢最多回傳幾件
 const QUERY_MEMORY_SECONDS = 10 * 60;   // 記住上一次查詢多久，這段時間內的補充會合併
 

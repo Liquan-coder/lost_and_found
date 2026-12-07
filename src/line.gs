@@ -2,6 +2,17 @@ function textMsg(text) {
   return { type: 'text', text };
 }
 
+// 附帶底部快速按鈕的文字訊息（點完按鈕就會消失）
+function quickReplyMsg(text, actions) {
+  return {
+    type: 'text',
+    text,
+    quickReply: {
+      items: actions.map(action => ({ type: 'action', action })),
+    },
+  };
+}
+
 // 顯示「正在輸入中…」載入動畫（僅 1 對 1 聊天支援，回覆訊息時自動消失）
 function showLoading(userId, seconds) {
   try {
@@ -46,6 +57,22 @@ function itemCard(it) {
       { type: 'text', text: `保管：${it.keptAt}`, size: 'sm', color: '#666666', wrap: true },
       { type: 'text', text: `編號 ${it.id}`, size: 'xs', color: '#999999' },
     ]},
+    footer: {
+      type: 'box',
+      layout: 'vertical',
+      contents: [
+        {
+          type: 'button',
+          style: 'secondary',
+          height: 'sm',
+          action: {
+            type: 'postback',
+            label: '我已領回這件',
+            data: 'claim_ask:' + it.id,
+          },
+        },
+      ],
+    },
   };
   if (it.photo) {   // 有照片才放；證件沒有照片
     card.hero = { type: 'image', url: it.photo, size: 'full', aspectRatio: '1:1', aspectMode: 'cover' };

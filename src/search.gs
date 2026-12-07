@@ -18,7 +18,10 @@ function getOpenItems() {
 // 10 分鐘內的上一次查詢會一起給 AI，讓「在綜合107」這種補充能接上前一句
 function searchLostItem(userId, query) {
   const items = getOpenItems();
-  if (items.length === 0) return [textMsg('目前沒有待認領的失物')];
+  if (items.length === 0) {
+    logSearchQuery(userId, query, query, []);
+    return [textMsg('目前沒有待認領的失物')];
+  }
 
   const prev = CACHE.get('query_' + userId);           // 上一次查詢（合併後的完整描述）
   const ask = prev
@@ -57,6 +60,7 @@ ${CAMPUS_ALIASES}
 
   // 只保留清單裡真的存在的編號，避免 AI 編出不存在的東西
   const found = ids.map(id => items.find(it => it.id === id)).filter(Boolean);
+  logSearchQuery(userId, query, merged, found);
   const understood = `（你在找：${merged}）`;           // 讓失主看到 AI 怎麼理解，合錯了能馬上發現
   if (found.length === 0) {
     return [textMsg(`沒有找到相符的失物。${understood}\n可以點「最近失物」自己看看照片。`)];
@@ -72,4 +76,77 @@ function browseRecent() {
   const items = getOpenItems().slice(-RECENT_COUNT).reverse();
   if (items.length === 0) return [textMsg('目前沒有待認領的失物')];
   return [textMsg('最近待認領的失物，左右滑動看：'), carousel(items)];
+}
+
+// 依編號找試算表裡的對應列
+function findItemRow(id) {
+  const sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAME);
+  const rows = sheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]) === id) {
+      return { sheet, rowNum: i + 1, row: rows[i] };
+    }
+  }
+  return null;
+}
+
+// 點了卡片的「我已領回這件」→ 先問一次確認，避免看到照片就手滑按掉
+function askConfirmClaim(id) {
+  const hit = findItemRow(id);
+  if (!hit) return [textMsg(`找不到編號 ${id} 的資料`)];
+  if (hit.row[8] !== STATUS_OPEN) {
+    return [textMsg(`這件（${id}）已經標記為「${hit.row[8]}」囉`)];
+  }
+
+  const desc = String(hit.row[4] || '這件物品');
+  const keptAt = String(hit.row[6] || '保管處');
+  return [quickReplyMsg(
+    `確定你已經從「${keptAt}」領回 ${id}（${desc}）了嗎？\n（請在實際拿到東西後再按確認喔）`,
+    [
+      { type: 'postback', label: '確定已領回', data: 'claim_ok:' + id, displayText: '確定已領回' },
+      { type: 'postback', label: '還沒，先取消', data: 'claim_cancel', displayText: '還沒，先取消' },
+    ]
+  )];
+}
+
+// 確認領回 → 更新狀態為「已領回」，並記錄領回者 userId 與時間
+function confirmClaim(userId, id) {
+  const hit = findItemRow(id);
+  if (!hit) return [textMsg(`找不到編號 ${id} 的資料`)];
+  if (hit.row[8] !== STATUS_OPEN) {
+    return [textMsg(`這件（${id}）已經標記為「${hit.row[8]}」囉`)];
+  }
+
+  const { sheet, rowNum } = hit;
+  if (sheet.getRange(1, 11).getValue() === '') sheet.getRange(1, 11).setValue('領回者');
+  if (sheet.getRange(1, 12).getValue() === '') sheet.getRange(1, 12).setValue('領回時間');
+
+  sheet.getRange(rowNum, 9).setValue(STATUS_CLAIMED);
+  sheet.getRange(rowNum, 11, 1, 2).setValues([[userId || '', new Date()]]);
+  return [textMsg(`已將 ${id} 標記為「${STATUS_CLAIMED}」，太好了找到東西了！`)];
+}
+
+// 紀錄每次 AI 查詢結果到「查詢紀錄」工作表（失敗時不影響主流程）
+function logSearchQuery(userId, rawQuery, mergedQuery, found) {
+  try {
+    const ss = SpreadsheetApp.getActive();
+    let sheet = ss.getSheetByName(QUERY_LOG_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(QUERY_LOG_SHEET);
+      sheet.appendRow(['時間', '查詢者', '原始輸入', 'AI 整理描述', '候選數', '命中編號', '是否命中']);
+      sheet.setFrozenRows(1);
+    }
+    const matchedIds = found.map(it => it.id).join(', ');
+    sheet.appendRow([
+      new Date(),
+      userId || '',
+      rawQuery,
+      mergedQuery,
+      found.length,
+      matchedIds,
+      found.length > 0 ? '是' : '否',
+    ]);
+  } catch (err) {
+    console.error('logSearchQuery failed:', err);
+  }
 }

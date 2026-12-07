@@ -32,17 +32,19 @@ LINE 官方帳號 ──webhook──▶ Google Apps Script ──▶ Gemini API
 | `src/line.gs` | 回覆 LINE、照片卡片（Flex Message） |
 | `src/gemini.gs` | 呼叫 Gemini API（目前使用） |
 | `src/claude.gs` | 呼叫 Claude API（備用：`AI_PROVIDER` 改成 `'claude'`、填 `CLAUDE_KEY` 就能換回） |
+| `src/admin.gs` | 後台監測網站 API（`doGet`、密碼登入驗證、配對率／領回率統計、狀態管理） |
+| `src/admin.html` | 後台監測網站前端頁面（跟 LINE Webhook 共用同一個網頁應用程式網址） |
 | `appsscript.json` | Apps Script 專案設定（時區、執行環境） |
 
 Apps Script 的所有 `.gs` 檔共用同一個全域空間，所以檔案之間不需要 import。
 
 ## 試算表欄位（工作表名稱：`失物清單`）
 
-| A 編號 | B 日期 | C 類別 | D 標籤 | E 公告 | F 撿到地點 | G 保管處 | H 照片 | I 狀態 |
-|---|---|---|---|---|---|---|---|---|
-| F001 | 2026/11/10 | 水壺 | 藍色, 金屬, 500ml | 藍色金屬保溫瓶，約 500ml | 理學院 3F | 理學院系辦 | 圖片網址 | 待認領 |
+| A 編號 | B 日期 | C 類別 | D 標籤 | E 公告 | F 撿到地點 | G 保管處 | H 照片 | I 狀態 | J 登記者 | K 領回者 | L 領回時間 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| F001 | 2026/11/10 | 水壺 | 藍色, 金屬, 500ml | 藍色金屬保溫瓶，約 500ml | 理學院 3F | 理學院系辦 | 圖片網址 | 待認領 | LINE userId | LINE userId | 領回時間 |
 
-狀態目前只用到「待認領」，之後會加「已領回」。
+狀態為「待認領」或「已領回」（卡片上按「我已領回這件」並二次確認後更新）。
 
 ## 開始做的時候：設定步驟
 
@@ -52,10 +54,10 @@ Apps Script 的所有 `.gs` 檔共用同一個全域空間，所以檔案之間�
 - [ ] 回應設定：自動回應**關閉**、Webhook **開啟**
 - [ ] LINE Developers 發行 Channel access token
 - [ ] 到 Google AI Studio（aistudio.google.com）建立 Gemini API 金鑰
-- [ ] Apps Script → 專案設定 → 指令碼屬性：新增 `LINE_TOKEN`、`GEMINI_KEY`（金鑰只放這裡，不要寫進程式或 README）
+- [ ] Apps Script → 專案設定 → 指令碼屬性：新增 `LINE_TOKEN`、`GEMINI_KEY`、`ADMIN_PASSWORD`（後台網站登入密碼；金鑰與密碼只放這裡，不要寫進程式或 README）
 - [ ] 在編輯器執行一次 `setup`（建立工作表＋標題列、照片資料夾，並授權；執行紀錄會提醒還沒填的金鑰）
 - [ ] 部署為網頁應用程式：執行身分「我」、存取權「所有人」
-- [ ] 把部署網址貼到 LINE Developers 的 Webhook URL，打開 Use webhook
+- [ ] 把部署網址貼到 LINE Developers 的 Webhook URL，打開 Use webhook（用瀏覽器直接開同一個部署網址即可登入後台管理監測網站）
 - [ ] 建立圖文選單：三格文字按鈕 `我撿到東西`、`我在找東西`、`最近失物`
 
 **每次改程式都要：** 部署 → 管理部署作業 → 編輯 → 版本選「新版本」。
@@ -71,7 +73,7 @@ Apps Script 的所有 `.gs` 檔共用同一個全域空間，所以檔案之間�
 
 ## 待辦
 
-- [ ] 認領完成後，把狀態改成「已領回」（保管人在試算表改，或做一個指令）
+- [x] 認領完成後，把狀態改成「已領回」（卡片「我已領回這件」按鈕＋二次確認，記錄領回者 `userId` 與時間）
 - [ ] 超過 14 天沒人認領，提醒保管人送到生輔組
 - [ ] 測量 AI 比對準確率（30 件物品，前 3 名命中率）
 
