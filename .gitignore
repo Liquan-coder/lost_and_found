@@ -1,3 +1,5 @@
 .DS_Store
 .clasp.json
 .env
+src/keys_tmp.gs
+src/richmenu_img.html

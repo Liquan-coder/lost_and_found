@@ -2,6 +2,21 @@ function textMsg(text) {
   return { type: 'text', text };
 }
 
+// 顯示「正在輸入中…」載入動畫（僅 1 對 1 聊天支援，回覆訊息時自動消失）
+function showLoading(userId, seconds) {
+  try {
+    UrlFetchApp.fetch('https://api.line.me/v2/bot/chat/loading/start', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + LINE_TOKEN },
+      muteHttpExceptions: true,
+      payload: JSON.stringify({ chatId: userId, loadingSeconds: seconds || 20 }),
+    });
+  } catch (err) {
+    // 動畫失敗不影響主流程
+  }
+}
+
 // 回覆使用者（一次最多 5 則訊息）
 function replyLine(replyToken, messages) {
   UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {

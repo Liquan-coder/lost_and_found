@@ -20,7 +20,19 @@ function setup() {
     PROPS.setProperty('FOLDER_ID', folderId);
   }
 
-  // 3. 提醒還沒填的金鑰
+  // 3. 測試帳號能不能「知道連結的人都能看」（學校帳號常被擋，擋了 LINE 卡片就沒照片）
+  const test = DriveApp.getFolderById(folderId).createFile('分享測試.txt', 'test');
+  try {
+    test.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    Logger.log(test.getSharingAccess() === DriveApp.Access.ANYONE_WITH_LINK
+      ? '✅ 照片可以公開分享'
+      : '❌ 照片無法公開分享：這個帳號擋住了，LINE 卡片會沒有照片');
+  } catch (err) {
+    Logger.log('❌ 照片無法公開分享：' + err.message);
+  }
+  test.setTrashed(true);
+
+  // 4. 提醒還沒填的金鑰
   ['LINE_TOKEN', AI_PROVIDER === 'claude' ? 'CLAUDE_KEY' : 'GEMINI_KEY'].forEach(k => {
     if (!PROPS.getProperty(k)) Logger.log('⚠️ 還沒設定指令碼屬性：' + k);
   });
@@ -32,9 +44,17 @@ function doPost(e) {
   const event = JSON.parse(e.postData.contents).events[0];
   if (!event || event.type !== 'message') return;   // 加好友、封鎖等事件先不處理
 
+  // 需要讀寫試算表或呼叫 AI 的操作先顯示「正在輸入中…」動畫
+  const msg = event.message;
+  const needsLoading = msg.type === 'image' ||
+    (msg.type === 'text' && !['我撿到東西', '我在找東西', '取消'].includes(msg.text.trim()));
+  if (event.source.type === 'user' && needsLoading) {
+    showLoading(event.source.userId, 20);
+  }
+
   let messages;
   try {
-    messages = route(event.source.userId, event.message);
+    messages = route(event.source.userId, msg);
   } catch (err) {
     console.error(err);
     messages = [textMsg('系統暫時忙碌，請稍後再試一次')];
