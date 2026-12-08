@@ -37,6 +37,8 @@ function handleAdminApi(body) {
         return jsonOut({ ok: true, data: adminGetDashboard(body.token) });
       case 'updateStatus':
         return jsonOut(adminUpdateItemStatus(body.token, body.id, body.status));
+      case 'deleteItem':
+        return jsonOut(adminDeleteItem(body.token, body.id));
       default:
         return jsonOut({ ok: false, error: '未知的操作' });
     }
@@ -284,6 +286,8 @@ function adminGetDashboard(token) {
     });
   });
 
+  const claimerWatch = buildClaimerWatch(ss, nowMs);
+
   const allUsers = Object.assign({}, finders, claimers, searchers);
   const activeTotal = openCount + claimedCount;
   const claimRate = activeTotal > 0 ? Math.round((claimedCount / activeTotal) * 1000) / 10 : null;
@@ -333,7 +337,64 @@ function adminGetDashboard(token) {
     byKeptAt,
     items: items.reverse(),                 // 最新的排前面
     queries: queries.slice(-150).reverse(), // 最近 150 筆查詢，最新的排前面
+    claimerWatch,
   };
+}
+
+// 讀「領回紀錄」，每個使用者整理成一列，並判斷可不可疑
+//   🔴 high：有領回被管理員還原過（管理員已經確認他按錯或亂按）
+//   🟠 mid ：到了每日上限還繼續按
+//   🟡 low ：24 小時內按滿上限（可能正常，也可能剛開始亂按）
+function buildClaimerWatch(ss, nowMs) {
+  const sheet = ss.getSheetByName(CLAIM_LOG_SHEET);
+  const rows = sheet && sheet.getLastRow() > 1 ? sheet.getDataRange().getValues().slice(1) : [];
+  const since = nowMs - 24 * 60 * 60 * 1000;
+  const byUser = {};
+
+  rows.forEach(r => {
+    const t = toValidDate(r[0]);
+    const userId = String(r[1] || '').trim();
+    const id = String(r[2] || '').trim();
+    const action = String(r[3] || '').trim();
+    if (!userId) return;
+
+    const u = byUser[userId] || (byUser[userId] = {
+      userId, claims: 0, claims24h: 0, blocked: 0, restored: 0,
+      lastMs: 0, claimedIds: [], restoredIds: [],
+    });
+    if (action === CLAIM_ACTION_OK) {
+      u.claims++;
+      if (t && t.getTime() >= since) u.claims24h++;
+      if (id) u.claimedIds.push(id);
+    } else if (action === CLAIM_ACTION_BLOCKED) {
+      u.blocked++;
+    } else if (action === CLAIM_ACTION_RESTORED) {
+      u.restored++;
+      if (id) u.restoredIds.push(id);
+    }
+    if (t && t.getTime() > u.lastMs) u.lastMs = t.getTime();
+  });
+
+  const rank = { high: 3, mid: 2, low: 1, ok: 0 };
+  return Object.keys(byUser).map(k => {
+    const u = byUser[k];
+    const lastMs = u.lastMs;
+    delete u.lastMs;
+    const reasons = [];
+    if (u.restored > 0) reasons.push(`${u.restored} 件被管理員還原`);
+    if (u.blocked > 0) reasons.push(`到上限後又按了 ${u.blocked} 次`);
+    if (u.claims24h >= CLAIM_LIMIT_PER_DAY) reasons.push(`24 小時內按滿 ${CLAIM_LIMIT_PER_DAY} 件`);
+    u.level = u.restored > 0 ? 'high'
+      : u.blocked > 0 ? 'mid'
+      : u.claims24h >= CLAIM_LIMIT_PER_DAY ? 'low'
+      : 'ok';
+    u.reasons = reasons;
+    u.last = fmtDate(lastMs ? new Date(lastMs) : null, 'yyyy/MM/dd HH:mm');
+    return { u, lastMs };
+  })
+    // 越可疑排越前面；一樣可疑就看誰最近有動作
+    .sort((a, b) => rank[b.u.level] - rank[a.u.level] || b.lastMs - a.lastMs)
+    .map(x => x.u);
 }
 
 // ---------- 後台管理操作：手動修改失物狀態 ----------
@@ -345,24 +406,134 @@ function adminUpdateItemStatus(token, id, newStatus) {
     return { ok: false, error: '不支援的狀態：' + newStatus };
   }
 
-  const hit = findItemRow(String(id || ''));
-  if (!hit) return { ok: false, error: '找不到編號 ' + id };
-
-  const { sheet, rowNum, row } = hit;
-  if (sheet.getRange(1, 11).getValue() === '') sheet.getRange(1, 11).setValue('領回者');
-  if (sheet.getRange(1, 12).getValue() === '') sheet.getRange(1, 12).setValue('領回時間');
-
-  sheet.getRange(rowNum, 9).setValue(newStatus);
-  if (newStatus === STATUS_CLAIMED) {
-    const existingClaimer = String(row[10] || '').trim();
-    const existingTime = row[11];
-    sheet.getRange(rowNum, 11, 1, 2).setValues([[
-      existingClaimer || 'ADMIN',
-      existingTime || new Date(),
-    ]]);
-  } else if (newStatus === STATUS_OPEN) {
-    // 恢復待認領時清掉領回紀錄（例如失主誤按時由管理員還原）
-    sheet.getRange(rowNum, 11, 1, 2).setValues([['', '']]);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10 * 1000)) {
+    return { ok: false, error: '系統暫時忙碌，請稍後再試一次' };
   }
+
+  let oldStatus = '';
+  let photoUrl = '';
+  try {
+    const hit = findItemRow(String(id || ''));
+    if (!hit) return { ok: false, error: '找不到編號 ' + id };
+
+    const { sheet, rowNum, row } = hit;
+    oldStatus = String(row[8] || '').trim();
+    photoUrl = String(row[7] || '').trim();
+
+    if (sheet.getRange(1, 11).getValue() === '') sheet.getRange(1, 11).setValue('領回者');
+    if (sheet.getRange(1, 12).getValue() === '') sheet.getRange(1, 12).setValue('領回時間');
+
+    sheet.getRange(rowNum, 9).setValue(newStatus);
+    if (newStatus === STATUS_CLAIMED) {
+      const existingClaimer = String(row[10] || '').trim();
+      const existingTime = row[11];
+      sheet.getRange(rowNum, 11, 1, 2).setValues([[
+        existingClaimer || 'ADMIN',
+        existingTime || new Date(),
+      ]]);
+    } else if (newStatus === STATUS_OPEN) {
+      // 恢復待認領時清掉領回紀錄（例如失主誤按時由管理員還原）
+      // 清掉前先在「領回紀錄」記一筆，後台才知道是誰的領回被還原了
+      const oldClaimer = String(row[10] || '').trim();
+      if (oldStatus === STATUS_CLAIMED && oldClaimer && oldClaimer !== 'ADMIN') {
+        logClaimEvent(oldClaimer, String(id), CLAIM_ACTION_RESTORED);
+      }
+      sheet.getRange(rowNum, 11, 1, 2).setValues([['', '']]);
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  // 下架時一併撤銷雲端硬碟公開分享並移至垃圾桶；從已下架還原時同步恢復圖片權限
+  const fileId = extractDriveFileId(photoUrl);
+  if (fileId) {
+    if (newStatus === STATUS_REMOVED && oldStatus !== STATUS_REMOVED) {
+      setDrivePhotoPublic(fileId, false);
+    } else if (oldStatus === STATUS_REMOVED && newStatus !== STATUS_REMOVED) {
+      setDrivePhotoPublic(fileId, true);
+    }
+  }
+
   return { ok: true, id, status: newStatus };
+}
+
+function setDrivePhotoPublic(fileId, isPublic) {
+  try {
+    const file = DriveApp.getFileById(fileId);
+    if (isPublic) {
+      file.setTrashed(false);
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } else {
+      file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+      file.setTrashed(true);
+    }
+  } catch (err) {
+    console.error('setDrivePhotoPublic failed for ' + fileId + ':', err);
+  }
+}
+
+// ---------- 後台管理操作：永久刪除（僅限已下架項目）----------
+
+function adminDeleteItem(token, id) {
+  requireAdmin(token);
+  const targetId = String(id || '').trim();
+  if (!targetId) return { ok: false, error: '缺少編號' };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10 * 1000)) {
+    return { ok: false, error: '系統暫時忙碌，請稍後再試一次' };
+  }
+
+  let photoUrl = '';
+  try {
+    const hit = findItemRow(targetId);
+    if (!hit) return { ok: false, error: '找不到編號 ' + targetId };
+
+    const status = String(hit.row[8] || '').trim();
+    if (status !== STATUS_REMOVED) {
+      return { ok: false, error: '請先將該筆失物設為「已下架」，再執行永久刪除' };
+    }
+
+    photoUrl = String(hit.row[7] || '').trim();
+
+    // 刪列前確保流水號計數器大於此編號，避免日後重用已刪除的編號
+    const m = targetId.match(/^F(\d+)$/);
+    if (m) {
+      const nextFloor = Number(m[1]) + 1;
+      const stored = Number(PROPS.getProperty('NEXT_ITEM_SEQ') || 0);
+      if (nextFloor > stored) PROPS.setProperty('NEXT_ITEM_SEQ', String(nextFloor));
+    }
+
+    hit.sheet.deleteRow(hit.rowNum);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  const fileId = extractDriveFileId(photoUrl);
+  const photoResult = fileId ? permanentlyDeleteDrivePhoto(fileId) : 'none';
+  return { ok: true, id: targetId, photoResult };
+}
+
+// 徹底刪除雲端硬碟照片（先撤銷公開權限＋丟垃圾桶保底，再呼叫 Drive API v3 永久清除）
+function permanentlyDeleteDrivePhoto(fileId) {
+  setDrivePhotoPublic(fileId, false);
+  try {
+    const res = UrlFetchApp.fetch(
+      'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId),
+      {
+        method: 'delete',
+        headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+        muteHttpExceptions: true,
+      }
+    );
+    const code = res.getResponseCode();
+    if (code < 300 || code === 404) return 'permanent';
+    console.warn('Drive permanent delete returned ' + code + ': ' + res.getContentText());
+  } catch (err) {
+    console.error('permanentlyDeleteDrivePhoto failed for ' + fileId + ':', err);
+  }
+  return 'trashed';
 }

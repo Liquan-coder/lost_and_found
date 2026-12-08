@@ -53,38 +53,80 @@ function setup() {
   ['LINE_TOKEN', AI_PROVIDER === 'claude' ? 'CLAUDE_KEY' : 'GEMINI_KEY', 'ADMIN_PASSWORD'].forEach(k => {
     if (!PROPS.getProperty(k)) Logger.log('⚠️ 還沒設定指令碼屬性：' + k);
   });
+  if (!PROPS.getProperty('WEBHOOK_SECRET')) {
+    Logger.log('💡 建議設定指令碼屬性 WEBHOOK_SECRET，並將 LINE Webhook URL 改為「部署網址?secret=該密鑰」防止偽造請求');
+  }
   Logger.log('完成，資料夾 ID：' + folderId);
 }
 
 // LINE 每收到一則訊息或按鈕點擊，或後台網站呼叫 API，就會呼叫這裡
 function doPost(e) {
-  const body = JSON.parse(e.postData.contents);
+  let body;
+  try {
+    body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (err) {
+    console.error('Invalid JSON in doPost:', err);
+    return ContentService.createTextOutput('Bad Request');
+  }
+
   if (body && body.adminAction) {
     return handleAdminApi(body);   // Cloudflare Pages 等外部前端呼叫的後台 JSON API
   }
 
-  const event = (body.events || [])[0];
+  // 若已設定 WEBHOOK_SECRET，驗證 LINE Webhook URL 上的 ?secret=...，防止外部從後台網址偽造 LINE 請求
+  const webhookSecret = (PROPS.getProperty('WEBHOOK_SECRET') || '').trim();
+  if (webhookSecret) {
+    const provided = e && e.parameter ? String(e.parameter.secret || '') : '';
+    if (provided !== webhookSecret) {
+      console.warn('Rejected LINE webhook request: invalid or missing secret');
+      return ContentService.createTextOutput('Unauthorized');
+    }
+  }
+
+  const events = Array.isArray(body && body.events) ? body.events : [];
+  for (const event of events) {
+    handleLineEvent(event);
+  }
+  return ContentService.createTextOutput('OK');
+}
+
+// 處理單一 LINE 事件（獨立錯誤隔離，避免一則失敗影響同批其他事件）
+function handleLineEvent(event) {
   if (!event || (event.type !== 'message' && event.type !== 'postback')) return;   // 加好友、封鎖等事件先不處理
+  if (!event.replyToken) return;
+
+  const userId = event.source && event.source.userId ? String(event.source.userId) : '';
+  if (!userId) return;
 
   // 需要讀寫試算表或呼叫 AI 的操作先顯示「正在輸入中…」動畫
   const needsLoading = event.type === 'postback'
-    ? event.postback.data !== 'claim_cancel'
-    : (event.message.type === 'image' ||
-        (event.message.type === 'text' && !['我撿到東西', '我在找東西', '取消'].includes(event.message.text.trim())));
-  if (event.source.type === 'user' && needsLoading) {
-    showLoading(event.source.userId, 20);
+    ? event.postback && event.postback.data !== 'claim_cancel'
+    : (event.message && (event.message.type === 'image' ||
+        (event.message.type === 'text' && !['我撿到東西', '我在找東西', '取消'].includes(event.message.text.trim()))));
+  if (event.source && event.source.type === 'user' && needsLoading) {
+    showLoading(userId, 20);
   }
 
   let messages;
   try {
     messages = event.type === 'postback'
-      ? routePostback(event.source.userId, event.postback.data)
-      : route(event.source.userId, event.message);
+      ? routePostback(userId, String((event.postback && event.postback.data) || ''))
+      : route(userId, event.message);
   } catch (err) {
-    console.error(err);
+    console.error('handleLineEvent route error:', err);
     messages = [textMsg('系統暫時忙碌，請稍後再試一次')];
   }
-  replyLine(event.replyToken, messages);
+
+  try {
+    replyLine(event.replyToken, messages);
+  } catch (err) {
+    console.error('replyLine error:', err);
+    try {
+      replyLine(event.replyToken, [textMsg('系統回覆時發生異常，請稍後再試一次')]);
+    } catch (fallbackErr) {
+      console.error('replyLine fallback error:', fallbackErr);
+    }
+  }
 }
 
 // 處理卡片按鈕與確認按鈕（postback）
@@ -93,7 +135,7 @@ function routePostback(userId, data) {
     return [textMsg('已取消，這件失物會繼續保留在待認領清單中')];
   }
   if (data.startsWith('claim_ask:')) {
-    return askConfirmClaim(data.slice('claim_ask:'.length));
+    return askConfirmClaim(userId, data.slice('claim_ask:'.length));
   }
   if (data.startsWith('claim_ok:')) {
     return confirmClaim(userId, data.slice('claim_ok:'.length));

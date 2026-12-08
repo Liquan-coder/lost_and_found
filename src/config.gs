@@ -14,14 +14,19 @@ function askAI(content) {
 const CACHE = CacheService.getScriptCache();
 const PENDING_SECONDS = 30 * 60;   // 30 分鐘沒填地點就作廢
 const PHOTO_LIMIT_PER_HOUR = 10;   // 每人每小時最多傳幾張照片（防洗版、省 AI 額度）
+const SEARCH_LIMIT_PER_HOUR = 30;  // 每人每小時最多幾次文字查詢（防洗版、省 AI 額度）
+const QUERY_MAX_LENGTH = 200;      // 查詢文字最多幾個字（防灌水燒 token）
 const PLACE_MAX_LENGTH = 30;       // 撿到地點、保管處各最多幾個字
-const PLACE_MAX_TRIES = 5;         // 地點連續被退回幾次就取消這次登記（防一直亂打燒 AI 額度）
+const CLAIM_LIMIT_PER_DAY = 3;     // 每人 24 小時內最多按幾件「已領回」（防亂按把別人的東西下架）
+const PLACE_MAX_TRIES = 5;        // 地點連續被退回幾次就取消這次登記（防一直亂打燒 AI 額度）
 
 const SHEET_NAME = '失物清單';
 const QUERY_LOG_SHEET = '查詢紀錄';
+const CLAIM_LOG_SHEET = '領回紀錄';   // 每次按領回、被擋、被管理員還原都記一筆（還原不會清掉，才留得住證據）
 const STATUS_OPEN = '待認領';
 const STATUS_CLAIMED = '已領回';
 const STATUS_REMOVED = '已下架';
+const KEPT_IN_PLACE = '放原地';      // 東西留在原地、未移交保管處時寫入「保管處」欄的標記
 const OVERDUE_DAYS = 14;             // 超過幾天未認領視為逾期提醒
 const ADMIN_SESSION_SECONDS = 6 * 60 * 60;   // 後台登入有效時間（6 小時）
 const ADMIN_LOGIN_MAX_FAILS = 10;    // 15 分鐘內最多容許密碼錯誤次數
@@ -51,3 +56,46 @@ const PHOTO_PROMPT =
  "desc": "一句話公告，20 字以內，例如：藍色金屬保溫瓶，約 500ml",
  "isId": 照片是證件、信用卡，或看得到姓名、學號時為 true，否則 false,
  "isItem": 照片主體是一件可能被遺失的物品時為 true；自拍、人物、風景、截圖、梗圖、不雅或跟失物無關的照片為 false}`;
+
+// ---------- 共用防呆工具 ----------
+
+// 防止 Google 試算表公式注入（開頭為 = + - @ 時加上單引號轉成純文字）
+function safeSheetText(val) {
+  const s = String(val == null ? '' : val);
+  return /^[\t\r\n ]*[=+\-@]/.test(s) ? "'" + s : s;
+}
+
+// 安全解析 AI 回傳的 JSON（先直接 parse，失敗再從文字中取出 {...}）
+function parseJsonFromAI(text) {
+  if (!text) return null;
+  const trimmed = String(text).trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch (err) {
+    const match = trimmed.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    try {
+      return JSON.parse(match[0]);
+    } catch (err2) {
+      return null;
+    }
+  }
+}
+
+// 檢查網址是否為 LINE Flex Message 接受的 HTTPS 圖片網址
+function isValidHttpsUrl(url) {
+  const s = String(url || '').trim();
+  return /^https:\/\/[^\s]+$/i.test(s);
+}
+
+// 從已儲存的照片網址反推 Google Drive 檔案 ID（下架撤銷權限用）
+function extractDriveFileId(url) {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  let m = s.match(/lh3\.googleusercontent\.com\/d\/([A-Za-z0-9_-]+)/);
+  if (m) return m[1];
+  m = s.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/);
+  if (m) return m[1];
+  m = s.match(/drive\.google\.com\/(?:thumbnail|uc|open)\?[^#]*\bid=([A-Za-z0-9_-]+)/);
+  return m ? m[1] : '';
+}

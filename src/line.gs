@@ -30,12 +30,17 @@ function showLoading(userId, seconds) {
 
 // 回覆使用者（一次最多 5 則訊息）
 function replyLine(replyToken, messages) {
-  UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
+  const res = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'post',
     contentType: 'application/json',
     headers: { Authorization: 'Bearer ' + LINE_TOKEN },
+    muteHttpExceptions: true,
     payload: JSON.stringify({ replyToken, messages }),
   });
+  const code = res.getResponseCode();
+  if (code >= 300) {
+    throw new Error('LINE reply API ' + code + ': ' + res.getContentText());
+  }
 }
 
 // 下載使用者傳來的照片（注意網址是 api-data，不是 api）
@@ -48,14 +53,21 @@ function downloadLineImage(messageId) {
 
 // 一件失物 = 一張卡片
 function itemCard(it) {
+  const desc = String(it.desc || '').trim() || '（沒有描述）';
+  const foundAt = String(it.foundAt || '').trim() || '未填寫';
+  const keptAt = String(it.keptAt || '').trim() || '未填寫';
+  const dateText = String(it.date || '').trim() || '—';
+  const idText = String(it.id || '').trim() || '—';
+  const keptLine = keptAt === KEPT_IN_PLACE ? '位置：仍在原地' : `保管：${keptAt}`;
+
   const card = {
     type: 'bubble',
     size: 'kilo',
     body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-      { type: 'text', text: it.desc || '（沒有描述）', weight: 'bold', wrap: true },
-      { type: 'text', text: `撿到：${it.foundAt}（${it.date}）`, size: 'sm', color: '#666666', wrap: true },
-      { type: 'text', text: `保管：${it.keptAt}`, size: 'sm', color: '#666666', wrap: true },
-      { type: 'text', text: `編號 ${it.id}`, size: 'xs', color: '#999999' },
+      { type: 'text', text: desc, weight: 'bold', wrap: true },
+      { type: 'text', text: `撿到：${foundAt}（${dateText}）`, size: 'sm', color: '#666666', wrap: true },
+      { type: 'text', text: keptLine, size: 'sm', color: '#666666', wrap: true },
+      { type: 'text', text: `編號 ${idText}`, size: 'xs', color: '#999999' },
     ]},
     footer: {
       type: 'box',
@@ -68,14 +80,14 @@ function itemCard(it) {
           action: {
             type: 'postback',
             label: '我已領回這件',
-            data: 'claim_ask:' + it.id,
+            data: 'claim_ask:' + idText,
           },
         },
       ],
     },
   };
-  if (it.photo) {   // 有照片才放；證件沒有照片
-    card.hero = { type: 'image', url: it.photo, size: 'full', aspectRatio: '1:1', aspectMode: 'cover' };
+  if (isValidHttpsUrl(it.photo)) {   // 只放合法 HTTPS 圖片網址，避免壞連結讓整組卡片被 LINE 拒收
+    card.hero = { type: 'image', url: it.photo.trim(), size: 'full', aspectRatio: '1:1', aspectMode: 'cover' };
   }
   return card;
 }
