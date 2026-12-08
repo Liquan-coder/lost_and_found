@@ -66,7 +66,7 @@ function doPost(e) {
     body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
   } catch (err) {
     console.error('Invalid JSON in doPost:', err);
-    return ContentService.createTextOutput('Bad Request');
+    return;
   }
 
   if (body && body.adminAction) {
@@ -79,7 +79,7 @@ function doPost(e) {
     const provided = e && e.parameter ? String(e.parameter.secret || '') : '';
     if (provided !== webhookSecret) {
       console.warn('Rejected LINE webhook request: invalid or missing secret');
-      return ContentService.createTextOutput('Unauthorized');
+      return;
     }
   }
 
@@ -87,7 +87,8 @@ function doPost(e) {
   for (const event of events) {
     handleLineEvent(event);
   }
-  return ContentService.createTextOutput('OK');
+  // 注意：LINE Webhook 不可回傳 ContentService（Apps Script 會回 302 轉址導致 LINE Verify 失敗）；
+  // 不回傳任何值才會直接回應 HTTP 200。
 }
 
 // 處理單一 LINE 事件（獨立錯誤隔離，避免一則失敗影響同批其他事件）
