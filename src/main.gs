@@ -8,7 +8,7 @@ function setup() {
       ? ss.getSheets()[0].setName(SHEET_NAME)   // 新試算表的空白第一頁直接改名
       : ss.insertSheet(SHEET_NAME);
   }
-  const headers = ['編號', '日期', '類別', '標籤', '公告', '撿到地點', '保管處', '照片', '狀態', '登記者', '領回者', '領回時間'];
+  const headers = ['編號', '日期', '類別', '標籤', '公告', '撿到地點', '保管處', '照片', '狀態', '登記者', '領回者', '領回時間', '緯度', '經度'];
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(headers);
     sheet.setFrozenRows(1);
@@ -115,7 +115,10 @@ function runMenuCommand(userId, cmd) {
   if (cmd === '我撿到東西') return [textMsg('請直接拍照傳給我')];
   if (cmd === '我在找東西') {
     CACHE.remove('query_' + userId);                    // 按這顆 = 重新開始找，忘掉上一次查詢
-    return [textMsg('請用一句話描述你掉的東西，例如：昨天在理學院掉了藍色水壺')];
+    return [quickReplyMsg(
+      '請用一句話描述你掉的東西，例如：昨天在理學院掉了藍色水壺\n（也可以點下方直接找某個地點附近的失物）',
+      [{ type: 'location', label: '📍 找某地點附近的失物' }]
+    )];
   }
   return null;
 }
@@ -151,7 +154,11 @@ function handleLineEvent(event) {
   const pbData = event.type === 'postback' ? String((event.postback && event.postback.data) || '') : '';
   const needsLoading = event.type === 'postback'
     ? !['claim_cancel', 'withdraw_cancel'].includes(pbData)
-    : Boolean(event.message && (event.message.type === 'image' || (event.message.type === 'text' && !isInstantText)));
+    : Boolean(event.message && (
+        event.message.type === 'image' ||
+        event.message.type === 'location' ||
+        (event.message.type === 'text' && !isInstantText)
+      ));
   if (event.source && event.source.type === 'user' && needsLoading) {
     showLoading(userId, 20);
   }
@@ -198,6 +205,9 @@ function routePostback(userId, data) {
   if (data.startsWith('withdraw_ok:')) {
     return confirmWithdraw(userId, data.slice('withdraw_ok:'.length));
   }
+  if (data === 'loc_done') {
+    return finishLocationQuick(userId);
+  }
   if (data.startsWith('recent_page:')) {
     return browseRecent(Number(data.slice('recent_page:'.length)));
   }
@@ -215,12 +225,17 @@ function route(userId, msg) {
   if (msg.type === 'image') {
     return handleFoundPhoto(userId, msg.id);            // 傳照片 = 撿到東西
   }
+  const pending = CACHE.get('pending_' + userId);       // 這個人是不是剛傳過照片？
+  if (msg.type === 'location') {
+    return pending
+      ? handleFoundLocation(userId, JSON.parse(pending), msg)
+      : searchNearbyItems(msg);                         // 沒在登記中傳定位 = 找附近失物
+  }
   if (msg.type !== 'text') {
-    return [textMsg('請傳照片回報撿到的東西，或傳文字描述你掉的東西')];
+    return [textMsg('請傳照片回報撿到的東西，或傳文字／位置找你掉的東西')];
   }
 
   const text = msg.text.trim();
-  const pending = CACHE.get('pending_' + userId);       // 這個人是不是剛傳過照片？
 
   if (text === '取消') {
     CACHE.remove('pending_' + userId);

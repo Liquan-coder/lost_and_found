@@ -60,30 +60,55 @@ function itemCard(it) {
   const idText = String(it.id || '').trim() || '—';
   const keptLine = keptAt === KEPT_IN_PLACE ? '位置：仍在原地' : `保管：${keptAt}`;
 
+  const bodyContents = [
+    { type: 'text', text: desc, weight: 'bold', wrap: true },
+    { type: 'text', text: `撿到：${foundAt}（${dateText}）`, size: 'sm', color: '#666666', wrap: true },
+    { type: 'text', text: keptLine, size: 'sm', color: '#666666', wrap: true },
+  ];
+  if (it.distanceM != null) {
+    bodyContents.push({
+      type: 'text',
+      text: `距離：約 ${it.distanceM} 公尺`,
+      size: 'xs',
+      color: '#0f766e',
+      weight: 'bold',
+    });
+  }
+  bodyContents.push({ type: 'text', text: `編號 ${idText}`, size: 'xs', color: '#999999' });
+
+  const footerContents = [];
+  if (it.lat != null && it.lng != null && it.category !== '證件') {
+    footerContents.push({
+      type: 'button',
+      style: 'link',
+      height: 'sm',
+      action: {
+        type: 'uri',
+        label: '📍 在地圖上看位置',
+        uri: `https://www.google.com/maps/search/?api=1&query=${it.lat},${it.lng}`,
+      },
+    });
+  }
+  footerContents.push({
+    type: 'button',
+    style: 'secondary',
+    height: 'sm',
+    action: {
+      type: 'postback',
+      label: '我已領回這件',
+      data: 'claim_ask:' + idText,
+    },
+  });
+
   const card = {
     type: 'bubble',
     size: 'kilo',
-    body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-      { type: 'text', text: desc, weight: 'bold', wrap: true },
-      { type: 'text', text: `撿到：${foundAt}（${dateText}）`, size: 'sm', color: '#666666', wrap: true },
-      { type: 'text', text: keptLine, size: 'sm', color: '#666666', wrap: true },
-      { type: 'text', text: `編號 ${idText}`, size: 'xs', color: '#999999' },
-    ]},
+    body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: bodyContents },
     footer: {
       type: 'box',
       layout: 'vertical',
-      contents: [
-        {
-          type: 'button',
-          style: 'secondary',
-          height: 'sm',
-          action: {
-            type: 'postback',
-            label: '我已領回這件',
-            data: 'claim_ask:' + idText,
-          },
-        },
-      ],
+      spacing: 'xs',
+      contents: footerContents,
     },
   };
   if (isValidHttpsUrl(it.photo)) {   // 只放合法 HTTPS 圖片網址，避免壞連結讓整組卡片被 LINE 拒收

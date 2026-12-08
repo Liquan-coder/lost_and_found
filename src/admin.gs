@@ -155,6 +155,7 @@ function adminGetDashboard(token) {
   let claimedCount = 0;
   let removedCount = 0;
   let overdueCount = 0;
+  let locatedCount = 0;
   let claimDurationSumHours = 0;
   let claimDurationCount = 0;
 
@@ -180,6 +181,8 @@ function adminGetDashboard(token) {
     const status = String(r[8] || STATUS_OPEN).trim();
     const finderId = String(r[9] || '').trim();
     const claimerId = String(r[10] || '').trim();
+    const lat = parseCoord(r[12]);
+    const lng = parseCoord(r[13]);
 
     const daysOpen = createdDate ? Math.max(0, Math.floor((nowMs - createdDate.getTime()) / dayMs)) : 0;
     const isOverdue = status === STATUS_OPEN && daysOpen >= OVERDUE_DAYS;
@@ -202,6 +205,7 @@ function adminGetDashboard(token) {
 
     // 有效件數才計入統計分佈與趨勢（排除已下架）
     if (status !== STATUS_REMOVED) {
+      if (lat !== null && lng !== null) locatedCount++;
       if (!categoryMap[category]) categoryMap[category] = { name: category, total: 0, open: 0, claimed: 0 };
       categoryMap[category].total++;
       if (status === STATUS_OPEN) categoryMap[category].open++;
@@ -239,6 +243,8 @@ function adminGetDashboard(token) {
       finderId,
       claimerId,
       claimedAt: fmtDate(claimedDate, 'yyyy/MM/dd HH:mm'),
+      lat,
+      lng,
     });
   });
 
@@ -317,6 +323,9 @@ function adminGetDashboard(token) {
       claimedCount,
       removedCount,
       overdueCount,
+      locatedCount,
+      schoolLat: SCHOOL_LAT,
+      schoolLng: SCHOOL_LNG,
       overdueDays: OVERDUE_DAYS,
       claimRate,
       avgClaimHours,

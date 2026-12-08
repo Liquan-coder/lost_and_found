@@ -14,6 +14,8 @@ function getOpenItems() {
         foundAt: String(r[5] || ''),
         keptAt: String(r[6] || ''),
         photo: String(r[7] || ''),
+        lat: parseCoord(r[12]),
+        lng: parseCoord(r[13]),
       };
     });
 }
@@ -47,7 +49,7 @@ function searchLostItem(userId, query) {
 如果這次是在找另一樣東西，就只看這次。`
     : `失主的描述是：「${query}」`;
 
-  const forAI = items.map(({ photo, ...rest }) => rest);   // 照片網址不用給 AI，省 token
+  const forAI = items.map(({ photo, lat, lng, ...rest }) => rest);   // 照片網址與座標不用給 AI，省 token
   const prompt =
 `你是校園失物招領助理。${ask}
 
@@ -127,6 +129,38 @@ function browseRecent(page) {
     };
   }
   return [textMsg(header), flex];
+}
+
+// 失主傳定位 → 找出附近指定半徑內有記錄座標的待認領失物（依距離由近到遠）
+function searchNearbyItems(msg) {
+  const lat = parseCoord(msg && msg.latitude);
+  const lng = parseCoord(msg && msg.longitude);
+  if (lat === null || lng === null) {
+    return [textMsg('無法讀取定位座標，請改用文字描述你掉的東西喔')];
+  }
+
+  const nearby = getOpenItems()
+    .filter(it => it.lat != null && it.lng != null && it.category !== '證件')
+    .map(it => ({
+      ...it,
+      distanceM: Math.round(distanceKm(lat, lng, it.lat, it.lng) * 1000),
+    }))
+    .filter(it => it.distanceM <= NEARBY_SEARCH_RADIUS_M)
+    .sort((a, b) => a.distanceM - b.distanceM)
+    .slice(0, RECENT_COUNT);
+
+  if (nearby.length === 0) {
+    return [quickReplyMsg(
+      `這附近 ${NEARBY_SEARCH_RADIUS_M} 公尺內目前沒有附帶定位的待認領失物。\n` +
+      `（有些失物是用文字登記的，沒有座標）\n` +
+      `可以直接打字描述物品，或點「最近失物」看全部照片喔！`,
+      [{ type: 'message', label: '最近失物', text: '最近失物' }]
+    )];
+  }
+  return [
+    textMsg(`找到這附近 ${NEARBY_SEARCH_RADIUS_M} 公尺內 ${nearby.length} 件待認領失物（由近到遠）：`),
+    carousel(nearby),
+  ];
 }
 
 // 依編號找試算表裡的對應列

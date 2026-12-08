@@ -34,8 +34,12 @@ const RECENT_COUNT = 10;             // 「最近失物」顯示幾件（LINE �
 const SEARCH_TOP_N = 3;            // 查詢最多回傳幾件
 const QUERY_MEMORY_SECONDS = 10 * 60;   // 記住上一次查詢多久，這段時間內的補充會合併
 
-// 學校名稱和位置：審核地點時告訴 AI，「附近」「很遠」才判斷得準
+// 學校名稱和位置：審核地點與驗證定位距離時使用
 const SCHOOL_NAME = '國立高雄大學（高雄市楠梓區）';
+const SCHOOL_LAT = 22.7344;          // 高雄大學中心點緯度
+const SCHOOL_LNG = 120.2845;         // 高雄大學中心點經度
+const SCHOOL_RADIUS_KM = 3;          // 定位允許範圍（公里）：涵蓋全校與楠梓周邊店家／車站
+const NEARBY_SEARCH_RADIUS_M = 500;  // 失主傳定位時，搜尋幾公尺內的待認領失物
 
 // 校園地點別稱：查詢時交給 AI 參考。想到新的就加一行「簡稱 = 正式名稱」
 const CAMPUS_ALIASES =
@@ -98,4 +102,24 @@ function extractDriveFileId(url) {
   if (m) return m[1];
   m = s.match(/drive\.google\.com\/(?:thumbnail|uc|open)\?[^#]*\bid=([A-Za-z0-9_-]+)/);
   return m ? m[1] : '';
+}
+
+// 安全解析經緯度數值（空值或非合法數字回傳 null）
+function parseCoord(val) {
+  if (val === '' || val === null || val === undefined) return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+// Haversine 計算兩組經緯度的球面距離（公里）
+function distanceKm(lat1, lng1, lat2, lng2) {
+  const toRad = d => (d * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }

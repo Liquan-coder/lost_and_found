@@ -46,15 +46,21 @@ function handleFoundPhoto(userId, messageId) {
   // 先只記住是哪則訊息，等拾獲者填完地點才存照片（放著不填就不會留下公開檔案）
   CACHE.put('pending_' + userId, JSON.stringify({ ...info, messageId }), PENDING_SECONDS);
   const tagLine = info.tags.length ? `\n標籤：${info.tags.join('、')}` : '';
+  const actions = info.isId
+    ? [{ type: 'message', label: '取消登記', text: '取消' }]
+    : [
+        { type: 'location', label: '📍 傳送撿到位置' },
+        { type: 'message', label: '取消登記', text: '取消' },
+      ];
   return [quickReplyMsg(
     `AI 判斷：${info.desc}${tagLine}\n\n` +
     `${PLACE_FORMAT_HINT}\n\n（不想登記請點下方按鈕或輸入「取消」）`,
-    [{ type: 'message', label: '取消登記', text: '取消' }]
+    actions
   )];
 }
 
 const PLACE_FORMAT_HINT =
-  '請回覆「撿到地點」；有移到別處請用「／」或換行加上保管處\n' +
+  '請回覆「撿到地點」（或點下方「📍 傳送撿到位置」）；有移到別處請用「／」或換行加上保管處\n' +
   '範例：\n' +
   '・放原地：理學院3F\n' +
   '・移交保管：理學院3F／理學院系辦';
@@ -63,6 +69,88 @@ const PLACE_FORMAT_HINT =
 function isKeptInPlaceText(text) {
   const s = String(text || '').trim();
   return !s || /^(放?原[地處位]|留在?原[地處位]|原地不動|未移動?|沒動|現場)$/.test(s);
+}
+
+// 整理 LINE 傳回的定位名稱，去掉冗長前綴並限制長度
+function formatLocationLabel(msg) {
+  const title = String((msg && msg.title) || '').trim();
+  const address = String((msg && msg.address) || '')
+    .replace(/^(台灣|臺灣)?\s*\d{3,5}\s*/, '')
+    .replace(/^高雄市楠梓區/, '')
+    .trim();
+  const raw = title || address || '校園定位點';
+  return raw.slice(0, PLACE_MAX_LENGTH);
+}
+
+// 拾獲者透過 LINE 傳送位置訊息 → 驗證在校園周邊後暫存座標，等待「立即登記」或補充樓層／保管處
+function handleFoundLocation(userId, info, msg) {
+  if (info.isId) {
+    return [quickReplyMsg(
+      '證件類不記錄精準座標以保護隱私，請直接用文字回覆「撿到地點／保管處」喔（例如：圖資1F／系辦）',
+      [{ type: 'message', label: '取消登記', text: '取消' }]
+    )];
+  }
+
+  const lat = parseCoord(msg && msg.latitude);
+  const lng = parseCoord(msg && msg.longitude);
+  if (lat === null || lng === null) {
+    return [quickReplyMsg(
+      '無法讀取定位座標，請重新傳送位置或直接輸入地點名稱',
+      [
+        { type: 'location', label: '📍 重新傳送位置' },
+        { type: 'message', label: '取消登記', text: '取消' },
+      ]
+    )];
+  }
+
+  const dist = distanceKm(lat, lng, SCHOOL_LAT, SCHOOL_LNG);
+  if (dist > SCHOOL_RADIUS_KM) {
+    info.tries = (info.tries || 0) + 1;
+    if (info.tries >= PLACE_MAX_TRIES) {
+      CACHE.remove('pending_' + userId);
+      return [textMsg('地點一直沒辦法確認，這次登記先取消了。\n要登記的話請重新拍照傳一次')];
+    }
+    CACHE.put('pending_' + userId, JSON.stringify(info), PENDING_SECONDS);
+    return [quickReplyMsg(
+      `這個位置距離高雄大學約 ${dist.toFixed(1)} 公里，超出校園周邊範圍囉！\n` +
+      `請在地圖上把大頭針移到校內／周邊位置，或直接打字回覆地點：`,
+      [
+        { type: 'location', label: '📍 重新傳送位置' },
+        { type: 'message', label: '取消登記', text: '取消' },
+      ]
+    )];
+  }
+
+  const label = formatLocationLabel(msg);
+  info.lat = Math.round(lat * 1e6) / 1e6;
+  info.lng = Math.round(lng * 1e6) / 1e6;
+  info.locLabel = label;
+  info.awaitingLocDetail = true;
+  CACHE.put('pending_' + userId, JSON.stringify(info), PENDING_SECONDS);
+
+  return [quickReplyMsg(
+    `已收到定位：${label}\n\n` +
+    `・東西留在原地：直接點下方「放原地，立即登記」\n` +
+    `・想補樓層或保管處：直接打字回覆（例如「3F 教室」或「3F／理學院系辦」）`,
+    [
+      { type: 'postback', label: '放原地，立即登記', data: 'loc_done', displayText: '放原地，立即登記' },
+      { type: 'location', label: '📍 重新定位' },
+      { type: 'message', label: '取消登記', text: '取消' },
+    ]
+  )];
+}
+
+// 使用者按「放原地，立即登記」→ 免跑 AI 直接用已驗證座標完成登記
+function finishLocationQuick(userId) {
+  const raw = CACHE.get('pending_' + userId);
+  if (!raw) {
+    return [textMsg('這個登記已經過期或完成了，要重新登記請再拍一次照片喔')];
+  }
+  const info = JSON.parse(raw);
+  if (info.lat == null || info.lng == null) {
+    return [textMsg('還沒收到定位資訊，請傳送位置或直接回覆地點名稱')];
+  }
+  return saveFoundItem(userId, info, info.locLabel || '校園定位點', KEPT_IN_PLACE, true);
 }
 
 // 在鎖內產生不重複的遞增編號（同時看試算表最大編號與屬性計數器，刪列也不撞號）
@@ -85,19 +173,34 @@ function nextItemId(sheet) {
   return 'F' + String(next).padStart(3, '0');
 }
 
-// 拾獲者回覆「撿到地點」或「撿到地點／保管處」（也支援換行分隔）→ 寫進試算表
+// 拾獲者回覆「撿到地點」或「撿到地點／保管處」（也支援換行分隔）→ 驗證後寫進試算表
 function finishUpload(userId, info, text) {
   const rawParts = String(text || '')
     .split(/[／/\r\n]+/)
     .map(s => s.trim())
     .filter(Boolean);
-  const foundAt = rawParts[0] || '';
+  let foundAt = rawParts[0] || '';
   const rawKeptAt = rawParts.slice(1).join('／').trim();
+
+  const retryActions = info.isId
+    ? [{ type: 'message', label: '取消登記', text: '取消' }]
+    : [
+        { type: 'location', label: '📍 傳送撿到位置' },
+        { type: 'message', label: '取消登記', text: '取消' },
+      ];
+
   if (!foundAt) {
-    return [quickReplyMsg(
-      `格式不對，${PLACE_FORMAT_HINT}`,
-      [{ type: 'message', label: '取消登記', text: '取消' }]
-    )];
+    return [quickReplyMsg(`格式不對，${PLACE_FORMAT_HINT}`, retryActions)];
+  }
+
+  // 若剛傳過定位，再打「原地」或簡短樓層補充（如 3F、107教室），自動接在定位地標後面
+  if (info.awaitingLocDetail && info.locLabel) {
+    if (rawParts.length === 1 && isKeptInPlaceText(foundAt)) {
+      return saveFoundItem(userId, info, info.locLabel, KEPT_IN_PLACE, true);
+    }
+    if (foundAt.length <= 8 && !foundAt.includes(info.locLabel)) {
+      foundAt = `${info.locLabel} ${foundAt}`.slice(0, PLACE_MAX_LENGTH);
+    }
   }
 
   const inPlace = isKeptInPlaceText(rawKeptAt);
@@ -112,15 +215,19 @@ function finishUpload(userId, info, text) {
       return [textMsg('地點一直沒辦法確認，這次登記先取消了。\n要登記的話請重新拍照傳一次')];
     }
     CACHE.put('pending_' + userId, JSON.stringify(info), PENDING_SECONDS);   // 記住退回次數
-    return [quickReplyMsg(
-      `${problem}\n請再回覆一次；${PLACE_FORMAT_HINT}`,
-      [{ type: 'message', label: '取消登記', text: '取消' }]
-    )];
+    return [quickReplyMsg(`${problem}\n請再回覆一次；${PLACE_FORMAT_HINT}`, retryActions)];
   }
 
+  return saveFoundItem(userId, info, foundAt, keptAt, inPlace);
+}
+
+// 真正存照片並上鎖寫入試算表（文字登記與定位登記共用）
+function saveFoundItem(userId, info, foundAt, keptAt, inPlace) {
   // 確定要登記了才存照片；證件不存（LINE 會保留使用者傳的圖一段時間，30 分鐘內重新下載沒問題）
   const saved = info.isId ? null : savePhoto(downloadLineImage(info.messageId), info.messageId);
   const photoUrl = saved ? saved.url : '';
+  const lat = !info.isId && info.lat != null ? info.lat : '';
+  const lng = !info.isId && info.lng != null ? info.lng : '';
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10 * 1000)) {
@@ -131,6 +238,9 @@ function finishUpload(userId, info, text) {
   let id;
   try {
     const sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAME);
+    if (sheet.getRange(1, 13).getValue() === '') sheet.getRange(1, 13).setValue('緯度');
+    if (sheet.getRange(1, 14).getValue() === '') sheet.getRange(1, 14).setValue('經度');
+
     id = nextItemId(sheet);
     const tags = Array.isArray(info.tags) ? info.tags.join(', ') : String(info.tags || '');
     sheet.appendRow([
@@ -144,6 +254,10 @@ function finishUpload(userId, info, text) {
       photoUrl,
       STATUS_OPEN,
       userId,   // 登記者：管理端下架時可以查是誰傳的
+      '',       // 領回者
+      '',       // 領回時間
+      lat,
+      lng,
     ]);
     SpreadsheetApp.flush();   // 開鎖前先寫入，確保下一筆不會讀到舊狀態
   } catch (err) {
@@ -157,8 +271,9 @@ function finishUpload(userId, info, text) {
   const nextHint = inPlace
     ? `已標記為留在原地（${foundAt}）`
     : `東西請放到：${keptAt}`;
+  const gpsHint = lat !== '' && lng !== '' ? '\n📍 已附帶地圖定位，失主可直接開 Google 地圖導航' : '';
   return [quickReplyMsg(
-    `已登記為 ${id}，謝謝你！\n${nextHint}\n（若發現填錯，可點下方按鈕撤回這筆登記）`,
+    `已登記為 ${id}，謝謝你！\n${nextHint}${gpsHint}\n（若發現填錯，可點下方按鈕撤回這筆登記）`,
     [{ type: 'postback', label: '填錯了，撤回這筆', data: 'withdraw_ask:' + id, displayText: '撤回登記 ' + id }]
   )];
 }
