@@ -46,13 +46,15 @@ function handleFoundPhoto(userId, messageId) {
   // 先只記住是哪則訊息，等拾獲者填完地點才存照片（放著不填就不會留下公開檔案）
   CACHE.put('pending_' + userId, JSON.stringify({ ...info, messageId }), PENDING_SECONDS);
   const tagLine = info.tags.length ? `\n標籤：${info.tags.join('、')}` : '';
-  return [textMsg(
+  return [quickReplyMsg(
     `AI 判斷：${info.desc}${tagLine}\n\n` +
-    `${PLACE_FORMAT_HINT}\n\n（輸入「取消」可以放棄）`)];
+    `${PLACE_FORMAT_HINT}\n\n（不想登記請點下方按鈕或輸入「取消」）`,
+    [{ type: 'message', label: '取消登記', text: '取消' }]
+  )];
 }
 
 const PLACE_FORMAT_HINT =
-  '請回覆「撿到地點」；有移到別處請寫「撿到地點／保管處」\n' +
+  '請回覆「撿到地點」；有移到別處請用「／」或換行加上保管處\n' +
   '範例：\n' +
   '・放原地：理學院3F\n' +
   '・移交保管：理學院3F／理學院系辦';
@@ -83,13 +85,19 @@ function nextItemId(sheet) {
   return 'F' + String(next).padStart(3, '0');
 }
 
-// 拾獲者回覆「撿到地點」或「撿到地點／保管處」→ 寫進試算表
+// 拾獲者回覆「撿到地點」或「撿到地點／保管處」（也支援換行分隔）→ 寫進試算表
 function finishUpload(userId, info, text) {
-  const rawParts = text.split(/[／/]/).map(s => s.trim());   // 全形、半形斜線都接受
+  const rawParts = String(text || '')
+    .split(/[／/\r\n]+/)
+    .map(s => s.trim())
+    .filter(Boolean);
   const foundAt = rawParts[0] || '';
-  const rawKeptAt = rawParts.slice(1).join('／').replace(/^[／]+|[／]+$/g, '').trim();
+  const rawKeptAt = rawParts.slice(1).join('／').trim();
   if (!foundAt) {
-    return [textMsg(`格式不對，${PLACE_FORMAT_HINT}`)];
+    return [quickReplyMsg(
+      `格式不對，${PLACE_FORMAT_HINT}`,
+      [{ type: 'message', label: '取消登記', text: '取消' }]
+    )];
   }
 
   const inPlace = isKeptInPlaceText(rawKeptAt);
@@ -104,7 +112,10 @@ function finishUpload(userId, info, text) {
       return [textMsg('地點一直沒辦法確認，這次登記先取消了。\n要登記的話請重新拍照傳一次')];
     }
     CACHE.put('pending_' + userId, JSON.stringify(info), PENDING_SECONDS);   // 記住退回次數
-    return [textMsg(`${problem}\n請再回覆一次；${PLACE_FORMAT_HINT}`)];
+    return [quickReplyMsg(
+      `${problem}\n請再回覆一次；${PLACE_FORMAT_HINT}`,
+      [{ type: 'message', label: '取消登記', text: '取消' }]
+    )];
   }
 
   // 確定要登記了才存照片；證件不存（LINE 會保留使用者傳的圖一段時間，30 分鐘內重新下載沒問題）
@@ -146,7 +157,61 @@ function finishUpload(userId, info, text) {
   const nextHint = inPlace
     ? `已標記為留在原地（${foundAt}）`
     : `東西請放到：${keptAt}`;
-  return [textMsg(`已登記為 ${id}，謝謝你！\n${nextHint}`)];
+  return [quickReplyMsg(
+    `已登記為 ${id}，謝謝你！\n${nextHint}\n（若發現填錯，可點下方按鈕撤回這筆登記）`,
+    [{ type: 'postback', label: '填錯了，撤回這筆', data: 'withdraw_ask:' + id, displayText: '撤回登記 ' + id }]
+  )];
+}
+
+// 拾獲者點擊「撤回登記」→ 驗證本人後詢問二次確認
+function askConfirmWithdraw(userId, id) {
+  const hit = findItemRow(id);
+  if (!hit) return [textMsg(`找不到編號 ${id} 的資料`)];
+  if (String(hit.row[9] || '').trim() !== userId) {
+    return [textMsg('只有原本登記這件失物的人才能撤回喔')];
+  }
+  const status = String(hit.row[8] || '').trim();
+  if (status !== STATUS_OPEN) {
+    return [textMsg(`這件（${id}）目前已經是「${status}」，沒辦法撤回囉`)];
+  }
+  const desc = String(hit.row[4] || '這件物品');
+  return [quickReplyMsg(
+    `確定要撤回 ${id}（${desc}）嗎？\n撤回後會從待認領清單下架。`,
+    [
+      { type: 'postback', label: '確定撤回', data: 'withdraw_ok:' + id, displayText: '確定撤回' },
+      { type: 'postback', label: '先不要', data: 'withdraw_cancel', displayText: '先不要' },
+    ]
+  )];
+}
+
+// 拾獲者確認撤回 → 上鎖驗證本人與狀態 → 下架並撤銷公開照片
+function confirmWithdraw(userId, id) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10 * 1000)) return [textMsg('系統暫時忙碌，請稍後再試一次')];
+
+  let photoUrl = '';
+  try {
+    const hit = findItemRow(id);
+    if (!hit) return [textMsg(`找不到編號 ${id} 的資料`)];
+    if (String(hit.row[9] || '').trim() !== userId) {
+      return [textMsg('只有原本登記這件失物的人才能撤回喔')];
+    }
+    const status = String(hit.row[8] || '').trim();
+    if (status !== STATUS_OPEN) {
+      return [textMsg(`這件（${id}）目前已經是「${status}」，沒辦法撤回囉`)];
+    }
+
+    photoUrl = String(hit.row[7] || '').trim();
+    hit.sheet.getRange(hit.rowNum, 9).setValue(STATUS_REMOVED);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+
+  const fileId = extractDriveFileId(photoUrl);
+  if (fileId) setDrivePhotoPublic(fileId, false);
+
+  return [textMsg(`已撤回 ${id} 並從待認領清單移除。\n如果要重新登記，直接再拍一張照片傳給我就可以囉！`)];
 }
 
 // 寫入失敗時清理剛上傳的公開照片，避免留下孤立檔案

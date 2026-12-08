@@ -86,11 +86,47 @@ ${CAMPUS_ALIASES}
   ];
 }
 
-// 最新的幾件失物，新的排前面
-function browseRecent() {
-  const items = getOpenItems().slice(-RECENT_COUNT).reverse();
-  if (items.length === 0) return [textMsg('目前沒有待認領的失物')];
-  return [textMsg('最近待認領的失物，左右滑動看：'), carousel(items)];
+// 瀏覽最新待認領失物（新的排前面，支援分頁）
+function browseRecent(page) {
+  const all = getOpenItems().reverse();
+  if (all.length === 0) return [textMsg('目前沒有待認領的失物')];
+
+  const totalPages = Math.ceil(all.length / RECENT_COUNT);
+  const current = Math.max(1, Number(page) || 1);
+  if (current > totalPages) {
+    return [textMsg('已經看完所有待認領的失物囉！')];
+  }
+
+  const start = (current - 1) * RECENT_COUNT;
+  const slice = all.slice(start, start + RECENT_COUNT);
+  const header = totalPages > 1
+    ? `最近待認領的失物（第 ${current}/${totalPages} 頁，共 ${all.length} 件），左右滑動看：`
+    : `最近待認領的失物（共 ${all.length} 件），左右滑動看：`;
+
+  const flex = carousel(slice);
+  const navActions = [];
+  if (current > 1) {
+    navActions.push({
+      type: 'postback',
+      label: `上一頁（第 ${current - 1} 頁）`,
+      data: 'recent_page:' + (current - 1),
+      displayText: '看上一頁失物',
+    });
+  }
+  if (current < totalPages) {
+    navActions.push({
+      type: 'postback',
+      label: `下一頁（第 ${current + 1}/${totalPages} 頁）`,
+      data: 'recent_page:' + (current + 1),
+      displayText: '看更早的失物',
+    });
+  }
+  if (navActions.length > 0) {
+    flex.quickReply = {
+      items: navActions.map(action => ({ type: 'action', action })),
+    };
+  }
+  return [textMsg(header), flex];
 }
 
 // 依編號找試算表裡的對應列
